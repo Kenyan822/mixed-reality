@@ -1,0 +1,23 @@
+{
+  "songName": "Demo Beat",
+  "audioClip": "demo_song",
+  "bpm": 120,
+  "offset": 0.0,
+  "approachTime": 2.0,
+  "notes": [
+    { "time": 2.0, "pad": 0 },
+    { "time": 2.5, "pad": 1 },
+    { "time": 3.0, "pad": 0 },
+    { "time": 3.5, "pad": 2 },
+    { "time": 4.0, "pad": 0 },
+    { "time": 4.25, "pad": 1 },
+    { "time": 4.5, "pad": 0 },
+    { "time": 5.0, "pad": 3 },
+    { "time": 5.5, "pad": 2 },
+    { "time": 6.0, "pad": 0 },
+    { "time": 6.5, "pad": 1 },
+    { "time": 7.0, "pad": 0 },
+    { "time": 7.5, "pad": 2 },
+    { "time": 8.0, "pad": 3 }
+  ]
+}
