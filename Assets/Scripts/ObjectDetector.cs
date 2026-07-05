@@ -32,6 +32,9 @@ public class ObjectDetector : MonoBehaviour
     [Tooltip("OFFにするとYOLO推論を止める。配置完了後はOFFにする")]
     public bool detectionEnabled = true;
 
+    [Tooltip("人(person)を検出結果から除外する。楽器に割り当てられず、枠も出ない")]
+    public bool ignorePerson = true;
+
     public bool drawDebugBoxes = true;
     [Tooltip("処理方式。重い/固まる時は GPUPixel や CPU に変えて試す")]
     public BackendType backend = BackendType.GPUCompute;
@@ -228,6 +231,7 @@ public class ObjectDetector : MonoBehaviour
             float sh = h / H * Screen.height;
             int id = ids[i];
             string lab = (id >= 0 && id < _labels.Length) ? _labels[id] : "?";
+            if (ignorePerson && lab == "person") continue;   // 人は楽器にしない(枠も出さない)
             list.Add(new Detection { screen = new Vector2(sx, sy), size = new Vector2(sw, sh), label = lab });
         }
         Detections = list;
@@ -266,7 +270,7 @@ public class ObjectDetector : MonoBehaviour
             var rt = (RectTransform)box.transform;
             rt.anchoredPosition = Detections[i].screen;
             rt.sizeDelta = Detections[i].size;
-            box.GetComponentInChildren<TMP_Text>().text = Detections[i].label;
+            box.GetComponentInChildren<TMP_Text>().text = "";   // YOLOの物体名は表示しない
         }
     }
 

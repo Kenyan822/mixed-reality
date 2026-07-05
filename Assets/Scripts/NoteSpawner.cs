@@ -57,6 +57,7 @@ public class NoteSpawner : MonoBehaviour
     {
         if (_map == null) return;
         if (cam == null) cam = Camera.main;
+        if (Conductor.Instance == null) return;   // 曲管理が未初期化の間は何もしない(NRE防止)
         float songPos = Conductor.Instance.SongPositionSec;
 
         while (_nextIndex < _map.notes.Count &&

@@ -370,13 +370,14 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 822df726c87cf4860af69f9922a26b28, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::GameManager
-  startMode: 0
+  startMode: 2
   conductor: {fileID: 406120164}
   spawner: {fileID: 406120163}
   judge: {fileID: 406120162}
   ui: {fileID: 406120160}
   padLayer: {fileID: 1755734770}
   padPrefab: {fileID: 3841702967078277489, guid: c41ce5047b98f40688f4a4bb905ae8f4, type: 3}
+  detector: {fileID: 0}
   beatmapChoices:
   - funky
   - electro
@@ -708,6 +709,8 @@ MonoBehaviour:
   scoreThreshold: 0.5
   iouThreshold: 0.5
   runEveryNFrames: 30
+  detectionEnabled: 1
+  ignorePerson: 1
   drawDebugBoxes: 1
   backend: 256
 --- !u!4 &528016309
@@ -804,7 +807,7 @@ MonoBehaviour:
   m_spriteAsset: {fileID: 0}
   m_tintAllSprites: 0
   m_StyleSheet: {fileID: 0}
-  m_TextStyleHashCode: 0
+  m_TextStyleHashCode: -1183493901
   m_overrideHtmlColors: 0
   m_faceColor:
     serializedVersion: 2
@@ -941,7 +944,7 @@ MonoBehaviour:
   m_spriteAsset: {fileID: 0}
   m_tintAllSprites: 0
   m_StyleSheet: {fileID: 0}
-  m_TextStyleHashCode: 0
+  m_TextStyleHashCode: -1183493901
   m_overrideHtmlColors: 0
   m_faceColor:
     serializedVersion: 2
@@ -1078,7 +1081,7 @@ MonoBehaviour:
   m_spriteAsset: {fileID: 0}
   m_tintAllSprites: 0
   m_StyleSheet: {fileID: 0}
-  m_TextStyleHashCode: 0
+  m_TextStyleHashCode: -1183493901
   m_overrideHtmlColors: 0
   m_faceColor:
     serializedVersion: 2
@@ -1680,7 +1683,7 @@ MonoBehaviour:
   m_spriteAsset: {fileID: 0}
   m_tintAllSprites: 0
   m_StyleSheet: {fileID: 0}
-  m_TextStyleHashCode: 0
+  m_TextStyleHashCode: -1183493901
   m_overrideHtmlColors: 0
   m_faceColor:
     serializedVersion: 2
@@ -1804,7 +1807,13 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 8a2817685cd28437ca3f5edd4a6f7c74, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::WebcamBackground
-  mirror: 1
+  mirror: 0
+  deviceName: kkk
+  preferExternalCamera: 1
+  cycleCameraKey: 99
+  requestedWidth: 0
+  requestedHeight: 0
+  requestedFps: 0
 --- !u!114 &1467327891
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2070,7 +2079,7 @@ MonoBehaviour:
   m_spriteAsset: {fileID: 0}
   m_tintAllSprites: 0
   m_StyleSheet: {fileID: 0}
-  m_TextStyleHashCode: 0
+  m_TextStyleHashCode: -1183493901
   m_overrideHtmlColors: 0
   m_faceColor:
     serializedVersion: 2
@@ -2344,7 +2353,7 @@ MonoBehaviour:
   m_spriteAsset: {fileID: 0}
   m_tintAllSprites: 0
   m_StyleSheet: {fileID: 0}
-  m_TextStyleHashCode: 0
+  m_TextStyleHashCode: -1183493901
   m_overrideHtmlColors: 0
   m_faceColor:
     serializedVersion: 2
@@ -2509,7 +2518,7 @@ Canvas:
   m_SortingBucketNormalizedSize: 0
   m_VertexColorAlwaysGammaSpace: 0
   m_UseReflectionProbes: 0
-  m_AdditionalShaderChannelsFlag: 0
+  m_AdditionalShaderChannelsFlag: 25
   m_UpdateRectTransformForStandalone: 0
   m_SortingLayerID: 0
   m_SortingOrder: 10
