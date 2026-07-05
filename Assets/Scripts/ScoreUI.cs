@@ -3,8 +3,9 @@ using UnityEngine;
 using TMPro;
 
 /// <summary>
-/// スコア・コンボ・判定・タイミング(早い/遅い)の表示。
+/// スコア・コンボ・判定・タイミング(早い/遅い)・精度の表示。
 /// 判定文字とコンボは弾む(パンチ)演出付き。
+/// v2: 曲終了時にランク(SS/S/A/B/C)付きのリザルト画面を出す。
 /// </summary>
 public class ScoreUI : MonoBehaviour
 {
@@ -12,6 +13,12 @@ public class ScoreUI : MonoBehaviour
     public TMP_Text comboText;
     public TMP_Text judgeText;
     public TMP_Text timingText;   // FAST / SLOW
+    public TMP_Text accText;      // 精度%
+
+    [Header("リザルト画面")]
+    public GameObject resultPanel;
+    public TMP_Text resultRankText;
+    public TMP_Text resultStatsText;
 
     /// <summary>案内メッセージ(消えずに残す)。空文字で消す。</summary>
     public void ShowMessage(string msg)
@@ -21,11 +28,12 @@ public class ScoreUI : MonoBehaviour
         if (timingText) timingText.text = "";
     }
 
-    public void ShowJudgement(Judgement j, int combo, int score, int timing)
+    public void ShowJudgement(Judgement j, int combo, int score, int timing, float acc01)
     {
         StopAllCoroutines();
 
         if (scoreText) scoreText.text = $"Score: {score}";
+        if (accText) accText.text = $"Acc: {acc01 * 100f:F1}%";
 
         if (comboText)
         {
@@ -54,6 +62,52 @@ public class ScoreUI : MonoBehaviour
                             : timing < 0 ? "FAST" : "SLOW";
             timingText.color = timing < 0 ? new Color(0.5f, 0.7f, 1f) : new Color(1f, 0.7f, 0.5f);
         }
+    }
+
+    /// <summary>曲終了時のリザルト。精度からランクを決めて表示する。</summary>
+    public void ShowResult(int score, int maxCombo, int perfect, int great, int good, int miss, float acc01)
+    {
+        if (resultPanel == null) return;
+        ShowMessage("");
+
+        string rank = acc01 >= 0.95f ? "SS"
+                    : acc01 >= 0.90f ? "S"
+                    : acc01 >= 0.80f ? "A"
+                    : acc01 >= 0.65f ? "B" : "C";
+
+        resultPanel.SetActive(true);
+        if (resultRankText) resultRankText.text = rank;
+        if (resultStatsText)
+            resultStatsText.text =
+                $"Score  {score}\n" +
+                $"Accuracy  {acc01 * 100f:F1}%\n" +
+                $"Max Combo  {maxCombo}\n\n" +
+                $"PERFECT {perfect}   GREAT {great}\n" +
+                $"GOOD {good}   MISS {miss}\n\n" +
+                "Press R to play again";
+        StartCoroutine(ResultIntro());
+    }
+
+    public void HideResult()
+    {
+        if (resultPanel != null) resultPanel.SetActive(false);
+    }
+
+    private IEnumerator ResultIntro()
+    {
+        var cg = resultPanel.GetComponent<CanvasGroup>();
+        if (cg == null) cg = resultPanel.AddComponent<CanvasGroup>();
+        float dur = 0.5f, t = 0f;
+        while (t < dur)
+        {
+            t += Time.deltaTime;
+            cg.alpha = t / dur;
+            if (resultRankText)
+                resultRankText.transform.localScale = Vector3.one * (1f + 1.5f * (1f - t / dur));
+            yield return null;
+        }
+        cg.alpha = 1f;
+        if (resultRankText) resultRankText.transform.localScale = Vector3.one;
     }
 
     private IEnumerator Punch(Transform tr, float amount)

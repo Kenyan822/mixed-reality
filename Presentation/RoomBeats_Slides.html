@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Room Beats — Mixed Reality Rhythm Game</title>
+<style>
+  :root {
+    --stage: #0A0D18;
+    --panel: #141A33;
+    --panel-2: #1B2244;
+    --ink: #EEF1FF;
+    --muted: #8E96BC;
+    --line: #2A3158;
+    --kick: #FF4059;   /* pad 0 — S1 */
+    --snare: #41CCFF;  /* pad 1 — S2 */
+    --hat: #FFD934;    /* pad 2 — S3 */
+    --bass: #5CFF87;   /* pad 3 */
+    --display: "Avenir Next Condensed", "Arial Narrow", "Helvetica Neue", sans-serif;
+    --body: "Avenir Next", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --mono: "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    background: var(--stage);
+    color: var(--ink);
+    font-family: var(--body);
+    overflow: hidden;
+  }
+
+  /* ---- stage scaling ---- */
+  #viewport { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  #stage { width: 1280px; height: 720px; position: relative; transform-origin: center center; }
+
+  /* ---- lane-highway backdrop (echoes the game) ---- */
+  .lanes { position: absolute; inset: 0; overflow: hidden; pointer-events: none; opacity: .55; }
+  .lane { position: absolute; bottom: -40px; width: 3px; height: 130%; transform-origin: bottom center; }
+  .lane.l1 { left: 22%; background: linear-gradient(to top, var(--kick),  transparent 70%); transform: rotate(9deg); }
+  .lane.l2 { left: 42%; background: linear-gradient(to top, var(--snare), transparent 70%); transform: rotate(3deg); }
+  .lane.l3 { left: 62%; background: linear-gradient(to top, var(--hat),   transparent 70%); transform: rotate(-3deg); }
+  .lane.l4 { left: 82%; background: linear-gradient(to top, var(--bass),  transparent 70%); transform: rotate(-9deg); }
+
+  /* ---- slides ---- */
+  .slide {
+    position: absolute; inset: 0;
+    padding: 64px 84px 84px;
+    display: none;
+    flex-direction: column;
+  }
+  .slide.active { display: flex; }
+
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 15px;
+    letter-spacing: .22em;
+    text-transform: uppercase;
+    color: var(--muted);
+    display: flex; align-items: center; gap: 14px;
+    margin-bottom: 18px;
+  }
+  .chip {
+    font-family: var(--mono); font-size: 13px; letter-spacing: .12em;
+    padding: 4px 12px; border-radius: 3px; color: var(--stage); font-weight: 700;
+  }
+  .chip.s1 { background: var(--kick); }
+  .chip.s2 { background: var(--snare); }
+  .chip.s3 { background: var(--hat); }
+
+  h1 {
+    font-family: var(--display);
+    font-weight: 800; font-style: italic;
+    font-size: 118px; line-height: .95;
+    letter-spacing: .01em;
+    text-transform: uppercase;
+    text-wrap: balance;
+  }
+  h2 {
+    font-family: var(--display);
+    font-weight: 800; font-style: italic;
+    font-size: 58px; line-height: 1.02;
+    text-transform: uppercase;
+    text-wrap: balance;
+    margin-bottom: 30px;
+  }
+  .accent-kick { color: var(--kick); } .accent-snare { color: var(--snare); }
+  .accent-hat { color: var(--hat); } .accent-bass { color: var(--bass); }
+
+  .lead { font-size: 26px; color: var(--muted); max-width: 30em; line-height: 1.45; }
+
+  /* gem bullets — the game's note shape */
+  ul.gems { list-style: none; display: flex; flex-direction: column; gap: 20px; font-size: 25px; line-height: 1.4; }
+  ul.gems li { display: flex; gap: 18px; align-items: baseline; }
+  ul.gems li::before {
+    content: ""; flex: 0 0 auto; width: 13px; height: 13px;
+    background: var(--gem, var(--snare));
+    transform: rotate(45deg) translateY(-1px);
+    box-shadow: 0 0 12px var(--gem, var(--snare));
+  }
+  ul.gems li.g-kick { --gem: var(--kick); } ul.gems li.g-snare { --gem: var(--snare); }
+  ul.gems li.g-hat { --gem: var(--hat); } ul.gems li.g-bass { --gem: var(--bass); }
+  ul.gems strong { color: var(--ink); font-weight: 700; }
+  ul.gems .dim { color: var(--muted); }
+
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 56px; align-items: start; flex: 1; }
+
+  /* pipeline diagram */
+  .pipe { display: flex; flex-direction: column; gap: 10px; }
+  .pipe-step {
+    background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--step, var(--snare));
+    padding: 14px 20px; border-radius: 4px;
+    display: flex; align-items: baseline; gap: 16px;
+  }
+  .pipe-step .k { font-family: var(--mono); font-size: 14px; color: var(--step, var(--snare)); letter-spacing: .08em; white-space: nowrap; }
+  .pipe-step .v { font-size: 20px; }
+  .pipe-step .v small { color: var(--muted); font-size: 16px; }
+  .pipe-arrow { text-align: center; color: var(--muted); font-size: 15px; line-height: .6; }
+
+  /* stat tiles */
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 34px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 18px 22px; }
+  .stat .n { font-family: var(--mono); font-size: 38px; font-weight: 700; color: var(--hat); font-variant-numeric: tabular-nums; }
+  .stat .l { font-size: 15px; color: var(--muted); margin-top: 4px; letter-spacing: .04em; }
+
+  /* mix board (slide 4) */
+  .mixer { display: flex; flex-direction: column; gap: 14px; margin-top: 6px; }
+  .fader { display: grid; grid-template-columns: 110px 1fr 120px; gap: 16px; align-items: center; font-size: 20px; }
+  .fader .name { font-family: var(--mono); font-size: 16px; letter-spacing: .06em; }
+  .bar { height: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--fill, var(--snare)); box-shadow: 0 0 14px var(--fill, var(--snare)); }
+  .fader .pct { font-family: var(--mono); color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+  .you { font-size: 21px; color: var(--ink); background: var(--panel-2); border: 1px solid var(--line);
+         border-radius: 4px; padding: 16px 20px; margin-top: 22px; }
+  .you b { color: var(--kick); }
+
+  .big-quote {
+    font-family: var(--display); font-style: italic; font-weight: 800;
+    font-size: 46px; text-transform: uppercase; line-height: 1.05; margin-top: 40px;
+  }
+
+  .foot-note { margin-top: auto; padding-top: 26px; color: var(--muted); font-size: 16px; font-family: var(--mono); }
+
+  /* title slide */
+  .slide.title { justify-content: center; align-items: flex-start; }
+  .title .gemrow { display: flex; gap: 22px; margin: 34px 0 30px; }
+  .title .gemrow span { width: 26px; height: 26px; transform: rotate(45deg); display: block; }
+  .title .gemrow span:nth-child(1) { background: var(--kick); box-shadow: 0 0 26px var(--kick); }
+  .title .gemrow span:nth-child(2) { background: var(--snare); box-shadow: 0 0 26px var(--snare); }
+  .title .gemrow span:nth-child(3) { background: var(--hat); box-shadow: 0 0 26px var(--hat); }
+  .title .gemrow span:nth-child(4) { background: var(--bass); box-shadow: 0 0 26px var(--bass); }
+  .team { margin-top: 46px; display: flex; gap: 34px; font-size: 20px; color: var(--muted); }
+  .team b { color: var(--ink); font-weight: 600; }
+
+  /* demo slide */
+  .demo-mark {
+    font-family: var(--display); font-style: italic; font-weight: 800;
+    font-size: 180px; text-transform: uppercase; line-height: 1;
+    background: linear-gradient(100deg, var(--kick), var(--hat) 55%, var(--bass));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+
+  /* hud */
+  #hud { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: var(--panel); }
+  #hud i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, var(--kick), var(--snare), var(--hat), var(--bass)); transition: width .25s ease; }
+  #counter {
+    position: absolute; right: 26px; bottom: 18px;
+    font-family: var(--mono); font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums;
+  }
+  #hint { position: absolute; left: 26px; bottom: 18px; font-family: var(--mono); font-size: 13px; color: var(--muted); opacity: .8; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .slide.active > * { animation: rise .45s ease both; }
+    .slide.active > *:nth-child(2) { animation-delay: .06s; }
+    .slide.active > *:nth-child(3) { animation-delay: .12s; }
+    .slide.active > *:nth-child(4) { animation-delay: .18s; }
+    @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+  }
+
+  /* ---- print → PDF: all slides, one per page ---- */
+  @media print {
+    body { overflow: visible; }
+    #viewport { position: static; display: block; }
+    #stage { width: auto; height: auto; transform: none !important; }
+    .slide { display: flex !important; position: relative; inset: auto; width: 1280px; height: 720px;
+             page-break-after: always; background: var(--stage); }
+    .lanes, #hud, #counter, #hint { display: none; }
+  }
+</style>
+</head>
+<body>
+<div id="viewport">
+  <div id="stage">
+    <div class="lanes"><i class="lane l1"></i><i class="lane l2"></i><i class="lane l3"></i><i class="lane l4"></i></div>
+
+    <!-- 1 · TITLE -->
+    <section class="slide title active">
+      <div class="eyebrow">Mixed Reality · Final Project · Keio University · July 2026</div>
+      <h1>Room<br><span class="accent-kick">Beats</span></h1>
+      <div class="gemrow"><span></span><span></span><span></span><span></span></div>
+      <p class="lead">Your room is the instrument.<br>A mixed-reality rhythm game played on real objects.</p>
+      <div class="team"><span><b>Speaker 1</b> · Concept</span><span><b>Speaker 2</b> · Technology</span><span><b>Speaker 3</b> · Demo &amp; Findings</span></div>
+    </section>
+
+    <!-- 2 · CONCEPT -->
+    <section class="slide">
+      <div class="eyebrow"><span class="chip s1">Speaker 1</span> Concept</div>
+      <h2>Turn any room into a <span class="accent-kick">music stage</span></h2>
+      <div class="cols">
+        <ul class="gems">
+          <li class="g-kick"><span><strong>Everyday objects become instruments.</strong> A cup, a book, your desk — each one is a drum pad.</span></li>
+          <li class="g-snare"><span><strong>3D notes fly through your room</strong> toward the real objects, Taiko-style.</span></li>
+          <li class="g-hat"><span><strong>Hit the object on the beat</strong> — the instrument sounds, the crowd goes wild.</span></li>
+        </ul>
+        <ul class="gems">
+          <li class="g-bass"><span><strong>The one thing a screen can't fake:</strong> when you strike a real cup, you <em>feel</em> it.</span></li>
+          <li class="g-kick"><span><span class="dim">Passive haptics for free — no motors, no gloves, no controllers.</span></span></li>
+        </ul>
+      </div>
+      <div class="foot-note">Rhythm game × video see-through MR × real tactile feedback</div>
+    </section>
+
+    <!-- 3 · WHY MR -->
+    <section class="slide">
+      <div class="eyebrow"><span class="chip s1">Speaker 1</span> MR Design</div>
+      <h2>Built from the <span class="accent-kick">course</span>, piece by piece</h2>
+      <div class="pipe" style="max-width:980px">
+        <div class="pipe-step" style="--step: var(--kick)"><span class="k">DISPLAY</span><span class="v">Video see-through — the webcam view is the stage <small>(Class 02)</small></span></div>
+        <div class="pipe-step" style="--step: var(--snare)"><span class="k">REGISTRATION</span><span class="v">Pads anchored to real objects — YOLOv8n object detection <small>(Class 03 / 04 / 07)</small></span></div>
+        <div class="pipe-step" style="--step: var(--hat)"><span class="k">CROSS-MODAL</span><span class="v">Visual note + physical impact + instrument sound fuse into "I played that" <small>(Class 05)</small></span></div>
+        <div class="pipe-step" style="--step: var(--bass)"><span class="k">HAPTICS</span><span class="v">The object itself is the force feedback — real mass, real texture</span></div>
+      </div>
+      <div class="foot-note">Concept originality: the room is the controller</div>
+    </section>
+
+    <!-- 4 · BECOME THE PERFORMER -->
+    <section class="slide">
+      <div class="eyebrow"><span class="chip s1">Speaker 1</span> Core Experience</div>
+      <h2>You <span class="accent-kick">are</span> the drummer</h2>
+      <div class="cols">
+        <div>
+          <div class="mixer">
+            <div class="fader"><span class="name" style="color:var(--kick)">DRUMS</span><div class="bar"><i style="--fill:var(--kick); width:12%"></i></div><span class="pct">12% ← you</span></div>
+            <div class="fader"><span class="name" style="color:var(--bass)">BASS</span><div class="bar"><i style="--fill:var(--bass); width:40%"></i></div><span class="pct">40% ← you</span></div>
+            <div class="fader"><span class="name" style="color:var(--snare)">VOCALS</span><div class="bar"><i style="--fill:var(--snare); width:100%"></i></div><span class="pct">100%</span></div>
+            <div class="fader"><span class="name" style="color:var(--hat)">OTHER</span><div class="bar"><i style="--fill:var(--hat); width:100%"></i></div><span class="pct">100%</span></div>
+          </div>
+          <div class="you">AI splits the song into stems. <b>Your parts are turned down.</b> Every hit plays the real drum sound sliced from that very song.</div>
+        </div>
+        <div>
+          <ul class="gems">
+            <li class="g-bass"><span><strong>Play well</strong> → the full song exists.</span></li>
+            <li class="g-kick"><span><strong>Miss</strong> → your part falls silent.</span></li>
+          </ul>
+          <p class="big-quote">The music is<br>incomplete<br><span class="accent-kick">without you.</span></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5 · SYSTEM -->
+    <section class="slide">
+      <div class="eyebrow"><span class="chip s2">Speaker 2</span> System</div>
+      <h2>One webcam. <span class="accent-snare">No special hardware.</span></h2>
+      <div class="cols">
+        <div class="pipe">
+          <div class="pipe-step" style="--step:var(--snare)"><span class="k">SEE</span><span class="v">Webcam → 3-layer render <small>(video / 3D notes / UI)</small></span></div>
+          <div class="pipe-arrow">▼</div>
+          <div class="pipe-step" style="--step:var(--snare)"><span class="k">ANCHOR</span><span class="v">YOLOv8n finds cup &amp; book → pads lock on <small>(Unity Inference Engine, detect once → freeze)</small></span></div>
+          <div class="pipe-arrow">▼</div>
+          <div class="pipe-step" style="--step:var(--snare)"><span class="k">HIT</span><span class="v">Hand-motion detection <small>(frame differencing on pad regions)</small></span></div>
+          <div class="pipe-arrow">▼</div>
+          <div class="pipe-step" style="--step:var(--snare)"><span class="k">JUDGE</span><span class="v">Audio DSP-clock sync — frame-rate independent</span></div>
+        </div>
+        <div>
+          <ul class="gems">
+            <li class="g-snare"><span><strong>±45 ms</strong> PERFECT window — needs a clock better than the frame rate</span></li>
+            <li class="g-snare"><span><strong>dspTime, not Time.time</strong> — the golden rule of rhythm games</span></li>
+            <li class="g-hat"><span><strong>Detect once, then stop inference</strong> — smooth 60 fps gameplay on a laptop</span></li>
+            <li class="g-bass"><span><span class="dim">Keyboard fallback keeps every demo alive.</span></span></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6 · SONGFORGE -->
+    <section class="slide">
+      <div class="eyebrow"><span class="chip s2">Speaker 2</span> Music Pipeline</div>
+      <h2>Any song <span class="accent-snare">→</span> a playable beatmap</h2>
+      <div class="cols">
+        <div class="pipe">
+          <div class="pipe-step" style="--step:var(--kick)"><span class="k">01 SPLIT</span><span class="v">Demucs AI → drums / bass / vocals / other</span></div>
+          <div class="pipe-step" style="--step:var(--snare)"><span class="k">02 TRACK</span><span class="v">librosa beat tracking → BPM + grid</span></div>
+          <div class="pipe-step" style="--step:var(--hat)"><span class="k">03 DETECT</span><span class="v">Per-stem onsets; kick / snare / hat by band energy</span></div>
+          <div class="pipe-step" style="--step:var(--bass)"><span class="k">04 CHART</span><span class="v">Difficulty engine: grid quantize, density caps, min gaps</span></div>
+          <div class="pipe-step" style="--step:var(--kick)"><span class="k">05 ACCENT</span><span class="v">Strongest onsets → BIG notes (2× score)</span></div>
+        </div>
+        <div>
+          <div class="stats" style="grid-template-columns:1fr 1fr; margin-top:0">
+            <div class="stat"><div class="n">114.8</div><div class="l">BPM detected — Funky Chunk (actual: 115)</div></div>
+            <div class="stat"><div class="n">184</div><div class="l">notes generated · NORMAL · 1.84/s</div></div>
+            <div class="stat"><div class="n">289</div><div class="l">notes · HARD · Electrodoodle</div></div>
+            <div class="stat"><div class="n">0</div><div class="l">minutes of manual charting</div></div>
+          </div>
+          <p class="lead" style="margin-top:28px; font-size:22px">Fully generic — drop in any MP3, get stems, a chart, and real hit-sounds in ~3 minutes.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7 · GAME FEEL -->
+    <section class="slide">
+      <div class="eyebrow"><span class="chip s2">Speaker 2</span> Game Feel</div>
+      <h2>Arcade-grade <span class="accent-snare">juice</span></h2>
+      <div class="cols">
+        <ul class="gems">
+          <li class="g-kick"><span><strong>Gem notes</strong> — emissive core + glow shell + trail, pulsing on the beat</span></li>
+          <li class="g-snare"><span><strong>Lane light-beams</strong> from the horizon to each object</span></li>
+          <li class="g-hat"><span><strong>Approach rings</strong> shrink onto the pad — read the timing at a glance</span></li>
+        </ul>
+        <ul class="gems">
+          <li class="g-bass"><span><strong>Shockwaves, sparks, screen shake</strong> on big hits</span></li>
+          <li class="g-kick"><span><strong>Combo milestones &amp; floating judgements</strong> (PERFECT / GREAT / GOOD)</span></li>
+          <li class="g-snare"><span><strong>Rank results</strong> SS – C, accuracy-weighted</span></li>
+        </ul>
+      </div>
+      <div class="foot-note">Feedback within 100 ms is what makes timing feel fair — juice is usability</div>
+    </section>
+
+    <!-- 8 · DEMO -->
+    <section class="slide">
+      <div class="eyebrow"><span class="chip s3">Speaker 3</span> Live Demo</div>
+      <p class="demo-mark">Demo time</p>
+      <ul class="gems" style="margin-top:26px">
+        <li class="g-hat"><span>Place pads on a <strong>real cup and book</strong> → play <strong>Funky Chunk</strong> (NORMAL)</span></li>
+        <li class="g-hat"><span>Listen: drums are quiet — <strong>the player fills them in</strong></span></li>
+        <li class="g-bass"><span><span class="dim">Backup: virtual pads + keyboard (demos deserve risk management)</span></span></li>
+      </ul>
+    </section>
+
+    <!-- 9 · FINDINGS -->
+    <section class="slide">
+      <div class="eyebrow"><span class="chip s3">Speaker 3</span> Findings &amp; Limits</div>
+      <h2>What we <span class="accent-hat">learned</span></h2>
+      <div class="cols">
+        <ul class="gems">
+          <li class="g-hat"><span><strong>Sync is everything.</strong> Audio DSP clock, scheduled multi-stem playback — one frame of drift kills the feel.</span></li>
+          <li class="g-hat"><span><strong>Perception is forgiving.</strong> Rough hand detection still feels like drumming when sound + touch agree (cross-modal effect).</span></li>
+        </ul>
+        <ul class="gems">
+          <li class="g-kick"><span><strong>Limits:</strong> motion threshold needs per-room tuning; pads drift if the camera moves.</span></li>
+          <li class="g-bass"><span><strong>Next:</strong> Vuforia tracking, MediaPipe fingertips, multiplayer jam sessions, HMD build.</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 10 · CLOSE -->
+    <section class="slide">
+      <div class="eyebrow"><span class="chip s3">Speaker 3</span> Conclusion</div>
+      <h2>The room is the controller.<br><span class="accent-hat">The player completes the music.</span></h2>
+      <ul class="gems" style="margin-top:18px">
+        <li class="g-kick"><span>MR that touches the real world — not just overlays on it</span></li>
+        <li class="g-snare"><span>A pipeline that turns <strong>any song</strong> into a stage</span></li>
+        <li class="g-hat"><span>Built with Unity 6 · Inference Engine (YOLOv8n) · Demucs · librosa</span></li>
+      </ul>
+      <p class="big-quote" style="margin-top:44px">Thank you — <span class="accent-kick">let's play.</span></p>
+      <div class="foot-note">Music: "Funky Chunk", "Electrodoodle" — Kevin MacLeod (incompetech.com), CC BY 4.0</div>
+    </section>
+
+    <div id="hud"><i></i></div>
+    <div id="hint">← → navigate · F fullscreen · P print</div>
+    <div id="counter">1 / 10</div>
+  </div>
+</div>
+
+<script>
+  const slides = Array.from(document.querySelectorAll('.slide'));
+  const hud = document.querySelector('#hud i');
+  const counter = document.getElementById('counter');
+  let idx = 0;
+
+  function show(i) {
+    idx = Math.max(0, Math.min(slides.length - 1, i));
+    slides.forEach((s, j) => s.classList.toggle('active', j === idx));
+    hud.style.width = ((idx + 1) / slides.length * 100) + '%';
+    counter.textContent = (idx + 1) + ' / ' + slides.length;
+  }
+
+  function fit() {
+    const s = Math.min(innerWidth / 1280, innerHeight / 720);
+    document.getElementById('stage').style.transform = 'scale(' + s + ')';
+  }
+
+  addEventListener('resize', fit);
+  addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') show(idx + 1);
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') show(idx - 1);
+    else if (e.key === 'Home') show(0);
+    else if (e.key === 'End') show(slides.length - 1);
+    else if (e.key === 'f' || e.key === 'F') {
+      document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+    }
+    else if (e.key === 'p' || e.key === 'P') window.print();
+  });
+  addEventListener('click', e => {
+    if (e.clientX > innerWidth * 0.5) show(idx + 1); else show(idx - 1);
+  });
+
+  fit();
+  show(0);
+</script>
+</body>
+</html>

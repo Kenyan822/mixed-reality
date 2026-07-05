@@ -5,6 +5,7 @@ public enum Judgement { Perfect, Great, Good, Miss }
 /// <summary>
 /// ヒット判定とスコア管理。判定を4段階に細分化し、演出(HitEffects)を発火する。
 /// 叩かず通り過ぎたノーツは自動でMiss＆コンボ切れにする。
+/// v2: BIGノーツはスコア2倍、精度(Accuracy)と判定内訳を集計してリザルトに渡す。
 /// </summary>
 public class JudgeManager : MonoBehaviour
 {
@@ -21,6 +22,28 @@ public class JudgeManager : MonoBehaviour
     public int Combo { get; private set; }
     public int MaxCombo { get; private set; }
 
+    private readonly int[] _counts = new int[4];   // Perfect/Great/Good/Miss の回数
+
+    public int GetCount(Judgement j) => _counts[(int)j];
+    public int TotalJudged => _counts[0] + _counts[1] + _counts[2] + _counts[3];
+
+    /// <summary>重み付き精度 0〜1 (Perfect=1, Great=2/3, Good=1/3, Miss=0)。</summary>
+    public float Accuracy01
+    {
+        get
+        {
+            int total = TotalJudged;
+            if (total == 0) return 1f;
+            return (_counts[0] * 3f + _counts[1] * 2f + _counts[2] * 1f) / (total * 3f);
+        }
+    }
+
+    public void ResetStats()
+    {
+        Score = 0; Combo = 0; MaxCombo = 0;
+        for (int i = 0; i < _counts.Length; i++) _counts[i] = 0;
+    }
+
     void Update()
     {
         if (Conductor.Instance == null || spawner == null) return;
@@ -33,7 +56,7 @@ public class JudgeManager : MonoBehaviour
             if (songPos - n.data.time > goodWindow)
             {
                 n.Judged = true;
-                RegisterJudgement(Judgement.Miss, n.data.pad, 1);
+                RegisterJudgement(Judgement.Miss, n.data.pad, 1, n.data.type == 1);
                 n.Kill();
             }
         }
@@ -58,9 +81,14 @@ public class JudgeManager : MonoBehaviour
         Pad pad = GameManager.Instance.GetPad(padIndex);
         if (pad != null) pad.Hit();
 
-        if (best == null || bestDiff > goodWindow)
+        // 曲が始まっていない/近くにノーツがない → お試し演奏(ペナルティなし)
+        if (Conductor.Instance == null || !Conductor.Instance.IsPlaying) return;
+        if (best == null) return;
+
+        if (bestDiff > 0.30f) return;   // ノーツから遠い打撃は自由演奏(誤検出で罰しない)
+        if (bestDiff > goodWindow)
         {
-            RegisterJudgement(Judgement.Miss, padIndex, 0);
+            RegisterJudgement(Judgement.Miss, padIndex, 0, false);
             return;
         }
 
@@ -69,25 +97,28 @@ public class JudgeManager : MonoBehaviour
                     : bestDiff <= greatWindow ? Judgement.Great
                     : Judgement.Good;
         best.Judged = true;
-        RegisterJudgement(j, padIndex, j == Judgement.Perfect ? 0 : timing);
+        RegisterJudgement(j, padIndex, j == Judgement.Perfect ? 0 : timing, best.data.type == 1);
         best.Kill();
     }
 
-    private void RegisterJudgement(Judgement j, int padIndex, int timing)
+    private void RegisterJudgement(Judgement j, int padIndex, int timing, bool big)
     {
-        switch (j)
-        {
-            case Judgement.Perfect: Score += 300; Combo++; break;
-            case Judgement.Great:   Score += 200; Combo++; break;
-            case Judgement.Good:    Score += 100; Combo++; break;
-            case Judgement.Miss:    Combo = 0;    break;
-        }
+        int baseScore = j == Judgement.Perfect ? 300
+                      : j == Judgement.Great ? 200
+                      : j == Judgement.Good ? 100 : 0;
+        Score += baseScore * (big ? 2 : 1);
+        if (j == Judgement.Miss) Combo = 0; else Combo++;
         if (Combo > MaxCombo) MaxCombo = Combo;
+        _counts[(int)j]++;
 
-        if (effects != null && j != Judgement.Miss)
-            effects.Emit(padIndex, j);
+        if (effects != null)
+        {
+            effects.Emit(padIndex, j, big);
+            if (Combo > 0 && Combo % 50 == 0)
+                effects.ComboMilestone(Combo);
+        }
 
         if (GameManager.Instance != null && GameManager.Instance.ui != null)
-            GameManager.Instance.ui.ShowJudgement(j, Combo, Score, timing);
+            GameManager.Instance.ui.ShowJudgement(j, Combo, Score, timing, Accuracy01);
     }
 }

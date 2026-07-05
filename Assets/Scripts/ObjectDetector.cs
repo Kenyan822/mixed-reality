@@ -14,7 +14,7 @@ using TMPro;
 ///  1) 空のGameObjectを作り、このスクリプトを貼る
 ///  2) Model Asset に yolov8n、Classes Asset に classes、Webcam に Background を割り当て
 ///  3) ▶ 実行 → 映った物に枠と名前が出る/Consoleに検出ログ
-///  ※ Background の WebcamBackground の Mirror を OFF にすると枠がぴったり合う
+///  ※ 鏡像表示(Mirror ON)でも枠は自動で左右補正される
 /// </summary>
 public class ObjectDetector : MonoBehaviour
 {
@@ -28,44 +28,13 @@ public class ObjectDetector : MonoBehaviour
     [Range(0f, 1f)] public float iouThreshold = 0.5f;
     [Tooltip("何フレームに1回推論するか(大きいほど軽い)")]
     public int runEveryNFrames = 30;
-
-    [Tooltip("OFFにするとYOLO推論を止める。配置完了後はOFFにする")]
-    public bool detectionEnabled = true;
-
     public bool drawDebugBoxes = true;
     [Tooltip("処理方式。重い/固まる時は GPUPixel や CPU に変えて試す")]
     public BackendType backend = BackendType.GPUCompute;
 
-        /// <summary>直近の検出結果(他スクリプトが参照)。screen=画面ピクセル座標(y上向き)。</summary>
+    /// <summary>直近の検出結果(他スクリプトが参照)。screen=画面ピクセル座標(y上向き)。</summary>
     public struct Detection { public Vector2 screen; public Vector2 size; public string label; }
     public List<Detection> Detections { get; private set; } = new List<Detection>();
-
-    /// <summary>
-    /// クリックした画面位置が、現在検出されているBBOXの中に入っているか調べる。
-    /// 入っていれば、そのDetectionを返す。
-    /// </summary>
-    public bool TryGetDetectionAtScreenPoint(Vector2 screenPoint, out Detection detection)
-    {
-        for (int i = 0; i < Detections.Count; i++)
-        {
-            Detection d = Detections[i];
-
-            float left = d.screen.x - d.size.x * 0.5f;
-            float right = d.screen.x + d.size.x * 0.5f;
-            float bottom = d.screen.y - d.size.y * 0.5f;
-            float top = d.screen.y + d.size.y * 0.5f;
-
-            if (screenPoint.x >= left && screenPoint.x <= right &&
-                screenPoint.y >= bottom && screenPoint.y <= top)
-            {
-                detection = d;
-                return true;
-            }
-        }
-
-        detection = default;
-        return false;
-    }
 
     const int W = 640, H = 640;
 
@@ -82,6 +51,7 @@ public class ObjectDetector : MonoBehaviour
     private bool _pending;
     private Tensor<float> _coordsOut;
     private Tensor<int> _idsOut;
+    private int _readbackFails;   // GPU読み出しの連続失敗回数(3回でCPUへ切替)
 
     void Start()
     {
@@ -106,6 +76,7 @@ public class ObjectDetector : MonoBehaviour
     {
         var model = ModelLoader.Load(modelAsset);
 
+        _centersToCorners?.Dispose();   // バックエンド切替による再ロード時のリーク防止
         _centersToCorners = new Tensor<float>(new TensorShape(4, 4), new float[]
         {
             1, 0, 1, 0,
@@ -129,14 +100,21 @@ public class ObjectDetector : MonoBehaviour
         _worker = new Worker(graph.Compile(coords, labelIDs), backend);
     }
 
+    /// <summary>検出を停止してデバッグ枠も隠す(パッド確定後・演奏中用)。</summary>
+    public void StopAndHide()
+    {
+        enabled = false;
+        if (_debugLayer != null) _debugLayer.gameObject.SetActive(false);
+    }
+
     void Update()
     {
-        if (!detectionEnabled) return;
         var cam = webcam != null ? webcam.Cam : null;
         if (_worker == null || cam == null || cam.width <= 16) return;
 
         // 推論中なら、結果が出たか確認するだけ(メインスレッドを止めない)
         if (_pending) { TryFinish(); return; }
+
         if (!cam.didUpdateThisFrame) return;
         _frame++;
         if (_frame % Mathf.Max(1, runEveryNFrames) != 0) return;
@@ -165,17 +143,54 @@ public class ObjectDetector : MonoBehaviour
     {
         if (!_coordsOut.IsReadbackRequestDone() || !_idsOut.IsReadbackRequestDone()) return;
 
-        using var coords = _coordsOut.ReadbackAndClone();
-        using var ids = _idsOut.ReadbackAndClone();
-        _pending = false;
+        // Metal(Mac)では非同期GPU読み出しが「エラーで完了」することがあり、
+        // その場合 ReadbackAndClone が例外を投げる。失敗した回はスキップし、
+        // 連続で失敗するならCPUバックエンドに自動で切り替えて続行する。
+        Tensor<float> coords;
+        Tensor<int> ids;
+        try
+        {
+            coords = _coordsOut.ReadbackAndClone();
+            ids = _idsOut.ReadbackAndClone();
+            _readbackFails = 0;
+        }
+        catch (System.Exception e)
+        {
+            _pending = false;
+            _readbackFails++;
+            if (backend != BackendType.CPU && _readbackFails >= 3)
+            {
+                Debug.LogWarning("[ObjectDetector] GPU読み出しに連続失敗 → CPUバックエンドへ自動切替: " + e.Message);
+                backend = BackendType.CPU;
+                _worker?.Dispose();
+                LoadModel();
+                _readbackFails = 0;
+            }
+            else
+            {
+                Debug.LogWarning($"[ObjectDetector] 結果読み出しに失敗(この回はスキップ {_readbackFails}/3): " + e.Message);
+            }
+            return;
+        }
 
+        _pending = false;
+        ProcessResults(coords, ids);
+        coords.Dispose();
+        ids.Dispose();
+    }
+
+    void ProcessResults(Tensor<float> coords, Tensor<int> ids)
+    {
         var list = new List<Detection>();
         int n = coords.shape[0];
+        // 背景が鏡像表示(Mirror ON)なら、検出座標も左右反転して画面に合わせる
+        bool mirror = webcam != null && webcam.mirror;
         for (int i = 0; i < n; i++)
         {
             float cx = coords[i, 0], cy = coords[i, 1], w = coords[i, 2], h = coords[i, 3];
             // モデル640空間 → 画面ピクセル(y上向き)。カメラも画面も全面ストレッチなので比率補正不要
             float sx = cx / W * Screen.width;
+            if (mirror) sx = Screen.width - sx;
             float sy = Screen.height - (cy / H * Screen.height);
             float sw = w / W * Screen.width;
             float sh = h / H * Screen.height;
