@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
 
 /// <summary>
@@ -11,6 +10,14 @@ using UnityEngine;
 ///  - songforge.py が生成した譜面はステム分離済み → 演奏パート(drums/bass)は
 ///    音量を下げて再生し、叩くと曲から抽出した実音が鳴る=プレイヤーが奏者になる
 ///  - Tabで曲切替、曲が終わるとリザルト、Rでリトライ
+///
+/// v2.1(楽器選択・部分配置):
+///  - パッドは「楽器index(0..n-1)」で管理し、置いていない楽器のスロットは空(null)。
+///    → 未配置楽器のノーツは NoteSpawner が自動でスキップ(=使わない楽器は流れない)。
+///  - 実物/AI配置モードでは数字キー 1〜n で「次に置く楽器」を選び、
+///    物体をクリック(または[Enter])でその楽器を割り当てる。
+///  - パッドが1つ以上あれば[Space]で開始できる(4つそろえる必要はない)。
+///  - 人(person)は ObjectDetector 側で除外済みなので楽器にならない。
 /// </summary>
 public class GameManager : MonoBehaviour
 {
@@ -20,7 +27,7 @@ public class GameManager : MonoBehaviour
     {
         VirtualRow,          // 画面に仮想楽器を横一列で自動配置
         PlaceOnRealObjects,  // カメラ映像の実物をクリックしてパッドを置く
-        DetectObjects,       // ★M2★ AIが検出した実物に [Enter] でパッドを確定配置
+        DetectObjects,       // ★M2★ AIが検出した実物に [Enter]/クリック でパッドを配置
     }
 
     [Header("モード")]
@@ -53,16 +60,23 @@ public class GameManager : MonoBehaviour
     [Header("入力キー(パッド0,1,2,3 に対応・テスト用の予備)")]
     public KeyCode[] padKeys = { KeyCode.D, KeyCode.F, KeyCode.J, KeyCode.K };
 
-    private readonly List<Pad> _pads = new List<Pad>();
+    // 楽器index(0..n-1)→配置済みパッド。置いていない楽器は null。
+    private Pad[] _padByInstrument;
+    private int _selectedInstrument;   // 次に置く楽器のindex(配置モードで数字キーで選ぶ)
     private Beatmap _map;
     private AudioClip[] _padSounds;    // 実際にパッドへ割り当てる音(曲由来 or 既定)
     private string[] _padNames;
     private bool _playing;
     private bool _ended;
 
-    public int PadCount => _pads.Count;
+    // 譜面の楽器スロット数(未配置スロットも含む)。各種ループの上限に使う。
+    public int PadCount => _padByInstrument != null ? _padByInstrument.Length : 0;
+
+    // 楽器indexでパッドを引く。置いていなければ null(→ノーツも出ない)。
     public Pad GetPad(int index) =>
-        (index >= 0 && index < _pads.Count) ? _pads[index] : null;
+        (_padByInstrument != null && index >= 0 && index < _padByInstrument.Length)
+            ? _padByInstrument[index] : null;
+
     public float ApproachTime => _map != null ? _map.approachTime : 2f;
 
     void Awake() { Instance = this; }
@@ -79,13 +93,27 @@ public class GameManager : MonoBehaviour
         else if (startMode == StartMode.DetectObjects)
         {
             if (detector == null) detector = FindAnyObjectByType<ObjectDetector>();
-            ui?.ShowMessage("AI is detecting objects... Press [Enter] to place pads (or click a box to assign one)");
+            _selectedInstrument = 0;
+            ShowPlacementHint("AI detecting... ");
         }
-        else
+        else // PlaceOnRealObjects
         {
-            PromptNextPlacement();   // 実物をクリックして置いてもらう
+            _selectedInstrument = 0;
+            ShowPlacementHint();
         }
     }
+
+    /// <summary>いま配置済みのパッド数。</summary>
+    private int PlacedCount()
+    {
+        if (_padByInstrument == null) return 0;
+        int c = 0;
+        foreach (var p in _padByInstrument) if (p != null) c++;
+        return c;
+    }
+
+    private string InstrName(int i) =>
+        (_padNames != null && i >= 0 && i < _padNames.Length) ? _padNames[i] : $"Inst{i}";
 
     /// <summary>譜面を読み込み、パッドの名前と音(曲から抽出したヒット音)を決める。</summary>
     private void LoadCurrentBeatmap()
@@ -126,12 +154,23 @@ public class GameManager : MonoBehaviour
                 : (i < instrumentNames.Length ? instrumentNames[i] : $"Inst{i}");
         }
 
-        // 既存パッドがあれば名前と音を差し替える(曲切替時)
-        for (int i = 0; i < _pads.Count && i < n; i++)
+        // 楽器スロット配列を用意(曲切替で数が変わっても既存の配置は保つ)
+        if (_padByInstrument == null || _padByInstrument.Length != n)
         {
-            _pads[i].instrumentSound = _padSounds[i];
-            _pads[i].instrumentName = _padNames[i];
-            if (_pads[i].label != null) _pads[i].label.text = _padNames[i];
+            var old = _padByInstrument;
+            _padByInstrument = new Pad[n];
+            if (old != null)
+                for (int i = 0; i < old.Length && i < n; i++) _padByInstrument[i] = old[i];
+        }
+
+        // 既存パッドの音・名前を新しい曲のものへ差し替える(曲切替時)
+        for (int i = 0; i < n; i++)
+        {
+            Pad pad = _padByInstrument[i];
+            if (pad == null) continue;
+            pad.instrumentSound = _padSounds[i];
+            pad.instrumentName = _padNames[i];
+            if (pad.label != null) pad.label.text = _padNames[i];
         }
     }
 
@@ -141,108 +180,132 @@ public class GameManager : MonoBehaviour
         ui?.ShowMessage($"♪ {song}   [Space] Start  [Tab] Switch song");
     }
 
-    /// <summary>実物配置モードの案内文を出す。</summary>
-    private void PromptNextPlacement()
+    /// <summary>配置モードの案内(選択中の楽器・操作・開始可否)を出す。</summary>
+    private void ShowPlacementHint(string prefix = "")
     {
-        int placed = _pads.Count;
-        int total = _padSounds != null ? _padSounds.Length : 0;
-        if (placed < total)
+        int n = _padSounds != null ? _padSounds.Length : 0;
+        int placed = PlacedCount();
+        string sel = InstrName(_selectedInstrument);
+        string keys = n > 0 ? $"[1-{n}]" : "";
+        string act = startMode == StartMode.DetectObjects ? "click a box or [Enter]" : "click object";
+        string canStart = placed > 0 ? "  [Space] Start" : "";
+        ui?.ShowMessage($"{prefix}{keys} pick instrument ▶{sel}   ({act} to place)   {placed}/{n} set{canStart}");
+    }
+
+    /// <summary>数字キー 1〜n で「次に置く楽器」を選ぶ。</summary>
+    private void HandleInstrumentSelectionKeys()
+    {
+        int n = _padSounds != null ? _padSounds.Length : 0;
+        for (int k = 0; k < n && k < 9; k++)
         {
-            string name = placed < _padNames.Length ? _padNames[placed] : $"Inst{placed}";
-            ui?.ShowMessage($"Click the real object to assign {name} ({placed}/{total})");
-        }
-        else
-        {
-            ShowStartMessage();
+            if (Input.GetKeyDown(KeyCode.Alpha1 + k) || Input.GetKeyDown(KeyCode.Keypad1 + k))
+            {
+                _selectedInstrument = k;
+                ShowPlacementHint($"▶ {InstrName(k)} selected. ");
+                break;
+            }
         }
     }
 
-    /// <summary>クリックした画面位置(=実物の位置)にパッドを1つ置く。</summary>
-    private void PlacePadAtScreen(Vector3 screenPos)
+    /// <summary>次の未配置楽器へ選択を進める(全部置いてあれば据え置き=次クリックで上書き)。</summary>
+    private void AdvanceSelectionToUnplaced()
     {
-        int i = _pads.Count;
+        int n = _padByInstrument != null ? _padByInstrument.Length : 0;
+        if (n == 0) return;
+        for (int off = 1; off <= n; off++)
+        {
+            int idx = (_selectedInstrument + off) % n;
+            if (_padByInstrument[idx] == null) { _selectedInstrument = idx; return; }
+        }
+    }
+
+    /// <summary>
+    /// 指定した楽器を、画面位置(=実物やクリック位置)に配置する。
+    /// 既にその楽器を置いていたら古いパッドを消して置き直す(=楽器を選び直せる)。
+    /// size>1 のときはパッドをその大きさ(BBOX)に合わせる。ラベルは楽器名のみ(YOLOの物体名は出さない)。
+    /// </summary>
+    private Pad PlacePad(int instrument, Vector2 screenPos, Vector2 size)
+    {
+        if (_padByInstrument == null || instrument < 0 || instrument >= _padByInstrument.Length)
+            return null;
+
+        // 同じ楽器が既にあるなら差し替え(古いパッドを破棄)
+        if (_padByInstrument[instrument] != null)
+        {
+            Destroy(_padByInstrument[instrument].gameObject);
+            _padByInstrument[instrument] = null;
+        }
+
         GameObject go = Instantiate(padPrefab, padLayer);
         RectTransform rect = go.GetComponent<RectTransform>();
-
-        // クリックしたスクリーン座標を padLayer のローカル座標へ変換して配置
         rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
         RectTransformUtility.ScreenPointToLocalPointInRectangle(
             padLayer, screenPos, null, out Vector2 local);
         rect.anchoredPosition = local;
+        if (size.x > 1f && size.y > 1f) rect.sizeDelta = size * 0.75f;
 
-        SetupPad(go, i);
-    }
+        Pad pad = go.GetComponent<Pad>();
+        pad.padIndex = instrument;
+        pad.instrumentSound = _padSounds[instrument];
+        pad.instrumentName = _padNames[instrument];   // 楽器名のみ(YOLOの物体名は出さない)
+        if (pad.label != null) pad.label.text = pad.instrumentName;
 
-    /// <summary>クリックされたBBOXの位置とサイズに合わせてパッドを1つ置く。</summary>
-    private void PlacePadAtDetection(ObjectDetector.Detection detection)
-    {
-        int i = _pads.Count;
-        GameObject go = Instantiate(padPrefab, padLayer);
-        RectTransform rect = go.GetComponent<RectTransform>();
-
-        rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
-        RectTransformUtility.ScreenPointToLocalPointInRectangle(
-            padLayer, detection.screen, null, out Vector2 local);
-        rect.anchoredPosition = local;
-        rect.sizeDelta = detection.size * 0.75f;
-
-        SetupPad(go, i);
-        Pad pad = _pads[_pads.Count - 1];
-        pad.instrumentName = $"{detection.label}\n♪{pad.instrumentName}";   // 物体名+楽器名を表示
+        _padByInstrument[instrument] = pad;
+        return pad;
     }
 
     /// <summary>
-    /// ★M2の確定★ いまAIが検出している物体を(大きい順に)パッドとして採用する。
-    /// 人(person)は除外し、重なっている枠はまとめる。全部置けたら推論を止めて演奏を軽くする。
+    /// ★AI配置の確定★ [Enter] で、選択中の楽器を「まだパッドが無い一番大きい物体」に割り当てる。
+    /// 人(person)は検出器側で除外済み。押すたびに1つずつ置ける(全部そろえなくてよい)。
     /// </summary>
     private void ConfirmDetections()
     {
         if (detector == null) detector = FindAnyObjectByType<ObjectDetector>();
-        int total = _padSounds != null ? _padSounds.Length : 0;
-        int want = total - _pads.Count;
-        if (want <= 0) { ShowStartMessage(); return; }
         if (detector == null || detector.Detections.Count == 0)
         {
-            ui?.ShowMessage("Nothing detected yet. Show objects to the camera and press [Enter] again.");
+            ui?.ShowMessage("Nothing detected yet. Show an object to the camera and press [Enter].");
             return;
         }
 
-        var picked = new List<ObjectDetector.Detection>();
-        foreach (var d in detector.Detections.OrderByDescending(x => x.size.x * x.size.y))
+        ObjectDetector.Detection chosen = default;
+        bool found = false;
+        float bestArea = -1f;
+        foreach (var d in detector.Detections)
         {
-            if (picked.Count >= want) break;
-            if (d.label == "person") continue;   // プレイヤー自身は楽器にしない
-            bool overlaps = picked.Any(p =>
-                Vector2.Distance(p.screen, d.screen) < (p.size.x + d.size.x) * 0.4f);
-            if (!overlaps) picked.Add(d);
+            if (d.label == "person") continue;               // 念のため二重で除外
+            if (OverlapsExistingPad(d.screen, d.size)) continue; // 既に置いた物体は避ける
+            float area = d.size.x * d.size.y;
+            if (area > bestArea) { bestArea = area; chosen = d; found = true; }
         }
-        if (picked.Count == 0)
+
+        if (!found)
         {
-            ui?.ShowMessage("No usable objects found (show something other than a person).");
+            ui?.ShowMessage("No new object to assign (show another object).");
             return;
         }
 
-        var assigned = new List<string>();
-        foreach (var d in picked)
-        {
-            PlacePadAtScreen(new Vector3(d.screen.x, d.screen.y, 0f));
-            Pad pad = _pads[_pads.Count - 1];
-            pad.instrumentName = $"{d.label}\n♪{pad.instrumentName}";   // 物体名+楽器名を表示
-            assigned.Add($"{d.label}→{_padNames[_pads.Count - 1]}");
-        }
-
-        if (_pads.Count >= total)
-        {
-            detector.StopAndHide();   // 全パッド確定 → 推論停止(演奏中は軽く)
-            ui?.ShowMessage($"Assigned: {string.Join(" / ", assigned)}   [Space] Start");
-        }
-        else
-        {
-            ui?.ShowMessage($"Assigned: {string.Join(" / ", assigned)} ({total - _pads.Count} left: [Enter] again or click)");
-        }
+        int placedInstr = _selectedInstrument;
+        PlacePad(_selectedInstrument, chosen.screen, chosen.size);
+        AdvanceSelectionToUnplaced();
+        ShowPlacementHint($"{InstrName(placedInstr)} placed. ");
     }
 
-    /// <summary>楽器音の数だけ、画面に横一列で仮想楽器パッドを並べる。</summary>
+    /// <summary>指定位置が、配置済みパッドのどれかと重なっているか。</summary>
+    private bool OverlapsExistingPad(Vector2 screen, Vector2 size)
+    {
+        if (_padByInstrument == null) return false;
+        foreach (var pad in _padByInstrument)
+        {
+            if (pad == null) continue;
+            Rect r = pad.GetNormalizedScreenRect();
+            Vector2 c = new Vector2((r.xMin + r.xMax) * 0.5f * Screen.width,
+                                    (r.yMin + r.yMax) * 0.5f * Screen.height);
+            if (Vector2.Distance(c, screen) < Mathf.Max(size.x, size.y) * 0.5f) return true;
+        }
+        return false;
+    }
+
+    /// <summary>楽器音の数だけ、画面に横一列で仮想楽器パッドを並べる(VirtualRowモード)。</summary>
     private void BuildVirtualPads()
     {
         int n = _padSounds != null ? _padSounds.Length : 0;
@@ -258,52 +321,53 @@ public class GameManager : MonoBehaviour
             rect.anchorMin = rect.anchorMax = new Vector2(nx, padRowY);
             rect.anchoredPosition = Vector2.zero;
 
-            SetupPad(go, i);
+            Pad pad = go.GetComponent<Pad>();
+            pad.padIndex = i;
+            pad.instrumentSound = _padSounds[i];
+            pad.instrumentName = _padNames[i];
+            if (pad.label != null) pad.label.text = _padNames[i];
+            _padByInstrument[i] = pad;
         }
-    }
-
-    private void SetupPad(GameObject go, int i)
-    {
-        Pad pad = go.GetComponent<Pad>();
-        pad.padIndex = i;
-        pad.instrumentSound = _padSounds[i];
-        pad.instrumentName = _padNames[i];
-        _pads.Add(pad);
     }
 
     void Update()
     {
-        // 実物配置モード(手動クリック/AI検出どちらでも): 曲開始前はクリックで実物の位置にパッドを置ける
-        // クリック位置が検出BBOXの中なら、その物体を楽器として登録しパッドをBBOXサイズに合わせる
         bool placement = startMode == StartMode.PlaceOnRealObjects || startMode == StartMode.DetectObjects;
-        if (!_playing && placement &&
-            _pads.Count < (_padSounds != null ? _padSounds.Length : 0) &&
-            Input.GetMouseButtonDown(0))
-        {
-            if (detector == null) detector = FindAnyObjectByType<ObjectDetector>();
-            if (detector != null &&
-                detector.TryGetDetectionAtScreenPoint(Input.mousePosition, out ObjectDetector.Detection detection))
-            {
-                PlacePadAtDetection(detection);
-                PromptNextPlacement();
-            }
-            else if (startMode == StartMode.PlaceOnRealObjects && detector != null)
-            {
-                // 検出器がある場合、BBOX外のクリックでは割り当てない
-                ui?.ShowMessage("Click inside a detected object box.");
-            }
-            else
-            {
-                PlacePadAtScreen(Input.mousePosition);
-                PromptNextPlacement();
-            }
-        }
 
-        // ★M2の確定操作★ AI検出モード: Enterでいま検出中の物体をパッドとして確定
-        if (!_playing && startMode == StartMode.DetectObjects &&
-            (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)))
+        // --- 配置モード(曲開始前):楽器選択と配置 ---
+        if (!_playing && placement)
         {
-            ConfirmDetections();
+            HandleInstrumentSelectionKeys();
+
+            // クリックで、選択中の楽器を配置(検出BBOX内なら物体名も併記)
+            if (Input.GetMouseButtonDown(0))
+            {
+                if (detector == null) detector = FindAnyObjectByType<ObjectDetector>();
+                if (detector != null &&
+                    detector.TryGetDetectionAtScreenPoint(Input.mousePosition, out ObjectDetector.Detection det))
+                {
+                    PlacePad(_selectedInstrument, det.screen, det.size);
+                    AdvanceSelectionToUnplaced();
+                    ShowPlacementHint();
+                }
+                else if (startMode == StartMode.PlaceOnRealObjects && detector != null)
+                {
+                    ui?.ShowMessage("Click inside a detected object box.");
+                }
+                else
+                {
+                    PlacePad(_selectedInstrument, Input.mousePosition, Vector2.zero);
+                    AdvanceSelectionToUnplaced();
+                    ShowPlacementHint();
+                }
+            }
+
+            // [Enter]: 選択中の楽器を一番大きい未使用の検出物体に割り当てる
+            if (startMode == StartMode.DetectObjects &&
+                (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)))
+            {
+                ConfirmDetections();
+            }
         }
 
         // 曲切替(開始前のみ)
@@ -311,11 +375,11 @@ public class GameManager : MonoBehaviour
         {
             beatmapIndex = (beatmapIndex + 1) % beatmapChoices.Length;
             LoadCurrentBeatmap();
-            ShowStartMessage();
+            if (placement) ShowPlacementHint(); else ShowStartMessage();
         }
 
-        // 曲を始める前でも、叩けば音は鳴る(楽器のお試し演奏ができる)
-        if (!_playing && Input.GetKeyDown(KeyCode.Space) && _pads.Count > 0)
+        // 曲を始める(パッドが1つ以上あればOK。開始前でも叩けば音は鳴る=お試し演奏)
+        if (!_playing && Input.GetKeyDown(KeyCode.Space) && PlacedCount() > 0)
             StartPlaying();
 
         // 曲終了 → リザルト
@@ -327,7 +391,8 @@ public class GameManager : MonoBehaviour
             ResetGame();
 
         // 予備入力: キーボードでパッドを叩く(手検出が不調なときの確認用)
-        for (int i = 0; i < padKeys.Length && i < _pads.Count; i++)
+        // padKeys[i] は楽器index i に対応。未配置の楽器は GetPad が null なので何も起きない。
+        for (int i = 0; i < padKeys.Length && i < PadCount; i++)
         {
             if (Input.GetKeyDown(padKeys[i]))
                 judge.OnHit(i);

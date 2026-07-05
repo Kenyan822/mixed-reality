@@ -208,15 +208,31 @@ public static class RoomBeatsSceneBuilder
                 "OK");
     }
 
-    /// <summary>Resources/Beatmaps にある譜面から選択肢を作る(funky→electro→demoの順)。</summary>
+    /// <summary>
+    /// Resources/Beatmaps にある全譜面(録音・自作曲を含む)を選択肢にする。
+    /// 並びは funky→electro を先頭、その他を名前順、demo を最後。
+    /// </summary>
     private static string[] AvailableBeatmaps()
     {
-        var list = new System.Collections.Generic.List<string>();
-        foreach (var name in new[] { "funky", "electro", "demo" })
-            if (AssetDatabase.LoadAssetAtPath<TextAsset>($"Assets/Resources/Beatmaps/{name}.json") != null)
-                list.Add(name);
-        if (list.Count == 0) list.Add("demo");
-        return list.ToArray();
+        const string dir = "Assets/Resources/Beatmaps";
+        var found = new System.Collections.Generic.List<string>();
+        foreach (var guid in AssetDatabase.FindAssets("t:TextAsset", new[] { dir }))
+        {
+            string p = AssetDatabase.GUIDToAssetPath(guid);
+            if (p.EndsWith(".json"))
+                found.Add(Path.GetFileNameWithoutExtension(p));
+        }
+        found.Sort();
+
+        var ordered = new System.Collections.Generic.List<string>();
+        foreach (var pref in new[] { "funky", "electro" })
+            if (found.Contains(pref)) ordered.Add(pref);
+        foreach (var n in found)
+            if (n != "demo" && !ordered.Contains(n)) ordered.Add(n);
+        if (found.Contains("demo")) ordered.Add("demo");
+
+        if (ordered.Count == 0) ordered.Add("demo");
+        return ordered.ToArray();
     }
 
     [MenuItem("RoomBeats/Add YOLO Detector")]

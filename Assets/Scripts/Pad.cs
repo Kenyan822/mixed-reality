@@ -19,14 +19,20 @@ public class Pad : MonoBehaviour
     public Image approachRing;          // 次ノーツのタイミングで縮むリング
     public TMP_Text label;              // 楽器名の表示(任意)
 
+    [Tooltip("叩く位置の丸い目印(本体・リング・接近リング)を隠す。実物の楽器感を保つため既定でON。" +
+             "タイミングは流れてくるノーツと道(レーン)で示す。名前ラベルは残る")]
+    public bool hideMarkers = true;
+
     public RectTransform Rect { get; private set; }
 
     private AudioSource _audio;
     private Vector3 _baseScale = Vector3.one;
+    private Image _body;                 // パッド本体の丸(自分のImage)
 
     void Awake()
     {
         Rect = GetComponent<RectTransform>();
+        _body = GetComponent<Image>();
         _audio = gameObject.AddComponent<AudioSource>();
         _audio.playOnAwake = false;
         _baseScale = transform.localScale;
@@ -36,6 +42,14 @@ public class Pad : MonoBehaviour
     {
         if (label != null) label.text = instrumentName;
         if (approachRing != null) approachRing.enabled = false;
+
+        // 丸い目印を隠す(実物の上に円が乗らないようにする)。ラベルは残す。
+        if (hideMarkers)
+        {
+            if (_body != null) _body.enabled = false;
+            if (ring != null) ring.enabled = false;
+            if (approachRing != null) approachRing.enabled = false;
+        }
     }
 
     void Update()
@@ -53,7 +67,7 @@ public class Pad : MonoBehaviour
     /// <summary>このパッドに向かう直近ノーツの残り時間でリングを縮める(2.2倍→1.0倍)。</summary>
     private void UpdateApproachRing(bool playing)
     {
-        if (approachRing == null) return;
+        if (approachRing == null || hideMarkers) return;
 
         NoteView next = null;
         float bestDt = float.MaxValue;
@@ -87,7 +101,7 @@ public class Pad : MonoBehaviour
     {
         if (instrumentSound != null)
             _audio.PlayOneShot(instrumentSound);
-        if (ring != null)
+        if (ring != null && !hideMarkers)
             StartCoroutine(FlashRing());
     }
 
