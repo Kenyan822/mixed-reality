@@ -4,6 +4,7 @@ using UnityEngine;
 /// <summary>
 /// 譜面を見て3Dノーツを生成する。
 /// 各パッドの画面位置を3D空間の座標に変換し、奥から手前(パッド)へ飛ばす。
+/// レーンの端点(出現点→到達点)は LaneHighway も参照して光の道を描く。
 /// </summary>
 public class NoteSpawner : MonoBehaviour
 {
@@ -34,6 +35,8 @@ public class NoteSpawner : MonoBehaviour
 
     public IReadOnlyList<NoteView> ActiveNotes => _active;
 
+    public Color GetPadColor(int pad) => padColors[Mathf.Abs(pad) % padColors.Length];
+
     void Awake() { if (cam == null) cam = Camera.main; }
 
     public void Setup(Beatmap map)
@@ -41,6 +44,13 @@ public class NoteSpawner : MonoBehaviour
         _map = map;
         _nextIndex = 0;
         _active.Clear();
+    }
+
+    public void Clear()
+    {
+        foreach (var n in _active) if (n != null) n.Kill();
+        _active.Clear();
+        _map = null;
     }
 
     void Update()
@@ -59,37 +69,27 @@ public class NoteSpawner : MonoBehaviour
         _active.RemoveAll(n => n == null || !n.IsAlive);
     }
 
+    /// <summary>パッドのレーン端点(遠くの出現点→手前の到達点)をワールド座標で返す。</summary>
+    public bool TryGetLane(int padIndex, out Vector3 start, out Vector3 target)
+    {
+        start = target = Vector3.zero;
+        Pad pad = GameManager.Instance != null ? GameManager.Instance.GetPad(padIndex) : null;
+        if (pad == null || cam == null) return false;
+
+        Vector3 padScreen = RectTransformUtility.WorldToScreenPoint(null, pad.Rect.position);
+        target = cam.ScreenToWorldPoint(new Vector3(padScreen.x, padScreen.y, nearZ));
+        start = cam.ScreenToWorldPoint(new Vector3(padScreen.x, padScreen.y + spawnScreenYOffset, farZ));
+        return true;
+    }
+
     private void Spawn(NoteData note)
     {
-        Pad pad = GameManager.Instance.GetPad(note.pad);
-        if (pad == null || cam == null) return;
-
-        // パッドの画面位置 → 3Dワールド座標(近距離=到達点, 遠距離=出現点)
-        Vector3 padScreen = RectTransformUtility.WorldToScreenPoint(null, pad.Rect.position);
-        Vector3 target = cam.ScreenToWorldPoint(new Vector3(padScreen.x, padScreen.y, nearZ));
-        Vector3 start = cam.ScreenToWorldPoint(new Vector3(padScreen.x, padScreen.y + spawnScreenYOffset, farZ));
+        if (!TryGetLane(note.pad, out Vector3 start, out Vector3 target)) return;
 
         GameObject go = Instantiate(notePrefab);
         NoteView view = go.GetComponent<NoteView>();
         view.Init(note, start, target, _map.approachTime, spin);
-
-        ApplyColor(go, padColors[note.pad % padColors.Length]);
+        view.SetVisual(GetPadColor(note.pad), note.type == 1);
         _active.Add(view);
-    }
-
-    private void ApplyColor(GameObject go, Color c)
-    {
-        var r = go.GetComponentInChildren<Renderer>();
-        if (r != null)
-        {
-            r.material.color = c;
-            if (r.material.HasProperty("_BaseColor")) r.material.SetColor("_BaseColor", c);
-        }
-        var tr = go.GetComponentInChildren<TrailRenderer>();
-        if (tr != null)
-        {
-            tr.startColor = c;
-            tr.endColor = new Color(c.r, c.g, c.b, 0f);
-        }
     }
 }

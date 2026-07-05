@@ -1,23 +1,15 @@
-# Unity generated
+# ===== Unity 標準 =====
 [Ll]ibrary/
 [Tt]emp/
 [Oo]bj/
 [Bb]uild/
 [Bb]uilds/
 [Ll]ogs/
-[Uu]ser[Ss]ettings/
+[Uu]serSettings/
 [Mm]emoryCaptures/
-
-# Asset meta data (keep meta for tracked assets; ignore for ignored folders only)
-# We keep .meta files for Assets, so do NOT ignore them globally.
-
-# Visual Studio / Rider / VS Code
-.vs/
-.idea/
-.vscode/
 *.csproj
-*.unityproj
 *.sln
+*.slnx
 *.suo
 *.user
 *.userprefs
@@ -28,17 +20,16 @@
 *.mdb
 *.opendb
 *.VC.db
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Crash reports
 sysinfo.txt
-*.stackdump
+crashlytics-build.properties
 
-# Build artifacts
-*.apk
-*.aab
-*.unitypackage
-*.app
+# ===== macOS =====
+.DS_Store
+
+# ===== 楽曲解析ツール =====
+Tools/.venv/
+__pycache__/
+*_trim.wav
+
+# ===== 一時ファイル =====
+*.log

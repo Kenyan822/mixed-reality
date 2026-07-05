@@ -5,31 +5,81 @@ using TMPro;
 /// <summary>
 /// 画面上の「仮想楽器」1つ。カメラ映像に重なって表示され、
 /// その領域で手の動き(モーション)が検出されると鳴る。楽器音を1つ持つ。
+/// v2: 次のノーツに合わせて縮む「接近リング」でタイミングを可視化し、
+/// 拍に合わせて全体が軽く脈動する(ゲーセンのレセプタ風)。
 /// </summary>
 public class Pad : MonoBehaviour
 {
     public int padIndex;
-    public AudioClip instrumentSound;   // このパッドを叩いたときに鳴る楽器音
+    public AudioClip instrumentSound;   // このパッドを叩いたときに鳴る音(曲から抽出した実音)
     public string instrumentName = "Drum";
 
     [Header("見た目")]
     public Image ring;                  // パッドの枠(叩くと光らせる用)
+    public Image approachRing;          // 次ノーツのタイミングで縮むリング
     public TMP_Text label;              // 楽器名の表示(任意)
 
     public RectTransform Rect { get; private set; }
 
     private AudioSource _audio;
+    private Vector3 _baseScale = Vector3.one;
 
     void Awake()
     {
         Rect = GetComponent<RectTransform>();
         _audio = gameObject.AddComponent<AudioSource>();
         _audio.playOnAwake = false;
+        _baseScale = transform.localScale;
     }
 
     void Start()
     {
         if (label != null) label.text = instrumentName;
+        if (approachRing != null) approachRing.enabled = false;
+    }
+
+    void Update()
+    {
+        var conductor = Conductor.Instance;
+        bool playing = conductor != null && conductor.IsPlaying;
+
+        // 拍に同期した軽い脈動
+        float pulse = playing ? Mathf.Pow(1f - conductor.BeatPhase, 3f) : 0f;
+        transform.localScale = _baseScale * (1f + 0.05f * pulse);
+
+        UpdateApproachRing(playing);
+    }
+
+    /// <summary>このパッドに向かう直近ノーツの残り時間でリングを縮める(2.2倍→1.0倍)。</summary>
+    private void UpdateApproachRing(bool playing)
+    {
+        if (approachRing == null) return;
+
+        NoteView next = null;
+        float bestDt = float.MaxValue;
+        if (playing && GameManager.Instance != null && GameManager.Instance.spawner != null)
+        {
+            float songPos = Conductor.Instance.SongPositionSec;
+            foreach (var n in GameManager.Instance.spawner.ActiveNotes)
+            {
+                if (n == null || !n.IsAlive || n.Judged || n.data.pad != padIndex) continue;
+                float dt = n.data.time - songPos;
+                if (dt > -0.05f && dt < bestDt) { bestDt = dt; next = n; }
+            }
+        }
+
+        if (next == null)
+        {
+            approachRing.enabled = false;
+            return;
+        }
+
+        float t = Mathf.Clamp01(bestDt / Mathf.Max(0.01f, GameManager.Instance.ApproachTime));
+        approachRing.enabled = true;
+        approachRing.rectTransform.localScale = Vector3.one * Mathf.Lerp(1.0f, 2.2f, t);
+        var c = approachRing.color;
+        c.a = Mathf.Lerp(0.95f, 0.25f, t);
+        approachRing.color = c;
     }
 
     /// <summary>叩かれたときに楽器音を鳴らし、枠を光らせる。</summary>
