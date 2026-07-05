@@ -28,13 +28,44 @@ public class ObjectDetector : MonoBehaviour
     [Range(0f, 1f)] public float iouThreshold = 0.5f;
     [Tooltip("何フレームに1回推論するか(大きいほど軽い)")]
     public int runEveryNFrames = 30;
+
+    [Tooltip("OFFにするとYOLO推論を止める。配置完了後はOFFにする")]
+    public bool detectionEnabled = true;
+
     public bool drawDebugBoxes = true;
     [Tooltip("処理方式。重い/固まる時は GPUPixel や CPU に変えて試す")]
     public BackendType backend = BackendType.GPUCompute;
 
-    /// <summary>直近の検出結果(他スクリプトが参照)。screen=画面ピクセル座標(y上向き)。</summary>
+        /// <summary>直近の検出結果(他スクリプトが参照)。screen=画面ピクセル座標(y上向き)。</summary>
     public struct Detection { public Vector2 screen; public Vector2 size; public string label; }
     public List<Detection> Detections { get; private set; } = new List<Detection>();
+
+    /// <summary>
+    /// クリックした画面位置が、現在検出されているBBOXの中に入っているか調べる。
+    /// 入っていれば、そのDetectionを返す。
+    /// </summary>
+    public bool TryGetDetectionAtScreenPoint(Vector2 screenPoint, out Detection detection)
+    {
+        for (int i = 0; i < Detections.Count; i++)
+        {
+            Detection d = Detections[i];
+
+            float left = d.screen.x - d.size.x * 0.5f;
+            float right = d.screen.x + d.size.x * 0.5f;
+            float bottom = d.screen.y - d.size.y * 0.5f;
+            float top = d.screen.y + d.size.y * 0.5f;
+
+            if (screenPoint.x >= left && screenPoint.x <= right &&
+                screenPoint.y >= bottom && screenPoint.y <= top)
+            {
+                detection = d;
+                return true;
+            }
+        }
+
+        detection = default;
+        return false;
+    }
 
     const int W = 640, H = 640;
 
@@ -100,12 +131,12 @@ public class ObjectDetector : MonoBehaviour
 
     void Update()
     {
+        if (!detectionEnabled) return;
         var cam = webcam != null ? webcam.Cam : null;
         if (_worker == null || cam == null || cam.width <= 16) return;
 
         // 推論中なら、結果が出たか確認するだけ(メインスレッドを止めない)
         if (_pending) { TryFinish(); return; }
-
         if (!cam.didUpdateThisFrame) return;
         _frame++;
         if (_frame % Mathf.Max(1, runEveryNFrames) != 0) return;

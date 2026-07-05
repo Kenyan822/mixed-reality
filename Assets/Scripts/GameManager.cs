@@ -29,6 +29,7 @@ public class GameManager : MonoBehaviour
     public ScoreUI ui;
     public RectTransform padLayer;     // パッドを置く親(Canvas上の全画面パネル)
     public GameObject padPrefab;       // Pad付きプレハブ
+    public ObjectDetector objectDetector;
 
     [Header("譜面")]
     [Tooltip("Resources/Beatmaps/ 内のファイル名(拡張子なし)")]
@@ -59,7 +60,7 @@ public class GameManager : MonoBehaviour
         if (startMode == StartMode.VirtualRow)
         {
             BuildVirtualPads();
-            ui?.ShowMessage("Space で曲スタート(先に手/キーで音を試せます)");
+            ui?.ShowMessage("Press Space to start. Try hands/keys first.");
         }
         else
         {
@@ -75,11 +76,11 @@ public class GameManager : MonoBehaviour
         if (placed < total)
         {
             string name = placed < instrumentNames.Length ? instrumentNames[placed] : $"Inst{placed}";
-            ui?.ShowMessage($"叩きたい実物をクリック → 「{name}」を割当  ({placed}/{total})");
+            ui?.ShowMessage($"Click the real object to assign {name} ({placed}/{total})");
         }
         else
         {
-            ui?.ShowMessage("配置完了! Space で曲スタート");
+            ui?.ShowMessage("Setup complete! Press Space to start.");
         }
     }
 
@@ -95,6 +96,28 @@ public class GameManager : MonoBehaviour
         RectTransformUtility.ScreenPointToLocalPointInRectangle(
             padLayer, screenPos, null, out Vector2 local);
         rect.anchoredPosition = local;
+
+        Pad pad = go.GetComponent<Pad>();
+        pad.padIndex = i;
+        pad.instrumentSound = instrumentSounds[i];
+        pad.instrumentName = i < instrumentNames.Length ? instrumentNames[i] : $"Inst{i}";
+        _pads.Add(pad);
+    }
+
+    /// <summary>クリックされたBBOXの位置とサイズに合わせてパッドを1つ置く。</summary>
+    private void PlacePadAtDetection(ObjectDetector.Detection detection)
+    {
+        int i = _pads.Count;
+        GameObject go = Instantiate(padPrefab, padLayer);
+        RectTransform rect = go.GetComponent<RectTransform>();
+
+        rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
+
+        RectTransformUtility.ScreenPointToLocalPointInRectangle(
+            padLayer, detection.screen, null, out Vector2 local);
+
+        rect.anchoredPosition = local;
+        rect.sizeDelta = detection.size * 0.75f;
 
         Pad pad = go.GetComponent<Pad>();
         pad.padIndex = i;
@@ -130,12 +153,21 @@ public class GameManager : MonoBehaviour
     void Update()
     {
         // 実物配置モード: 曲開始前はクリックで実物の位置にパッドを置く
+               // 実物配置モード: 曲開始前はクリックしたBBOXを楽器として登録する
         if (!_playing && startMode == StartMode.PlaceOnRealObjects &&
             _pads.Count < (instrumentSounds != null ? instrumentSounds.Length : 0) &&
             Input.GetMouseButtonDown(0))
         {
-            PlacePadAtScreen(Input.mousePosition);
-            PromptNextPlacement();
+            if (objectDetector != null &&
+                objectDetector.TryGetDetectionAtScreenPoint(Input.mousePosition, out ObjectDetector.Detection detection))
+            {
+                PlacePadAtDetection(detection);
+                PromptNextPlacement();
+            }
+            else
+            {
+                ui?.ShowMessage("Click inside a detected object box.");
+            }
         }
 
         // 曲を始める前でも、叩けば音は鳴る(楽器のお試し演奏ができる)
