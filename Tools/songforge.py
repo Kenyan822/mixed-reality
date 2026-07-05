@@ -273,7 +273,13 @@ def main():
         if args.no_demucs:
             stems = separate_hpss(y_full, workdir)
         else:
-            stems = separate_demucs(audio_for_sep, workdir)
+            # Demucsが環境不整合(torchのバージョン等)で失敗しても、
+            # HPSS(高速分離)へ自動フォールバックして必ず譜面を生成する。
+            try:
+                stems = separate_demucs(audio_for_sep, workdir)
+            except Exception as e:
+                log(f"Demucs分離に失敗 → HPSS(高速)にフォールバック: {type(e).__name__}")
+                stems = separate_hpss(y_full, workdir)
 
         # --- ビートグリッド(フルミックスから) ---
         bpm, grid = build_beat_grid(y_full, SR, diff["subdiv"])
