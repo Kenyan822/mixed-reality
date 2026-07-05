@@ -79,7 +79,7 @@ public class GameManager : MonoBehaviour
         else if (startMode == StartMode.DetectObjects)
         {
             if (detector == null) detector = FindAnyObjectByType<ObjectDetector>();
-            ui?.ShowMessage("AIが物体を検出中… 枠が出たら [Enter] でパッド確定(クリックで手動配置も可)");
+            ui?.ShowMessage("AI is detecting objects... Press [Enter] to place pads (or click a box to assign one)");
         }
         else
         {
@@ -138,7 +138,7 @@ public class GameManager : MonoBehaviour
     private void ShowStartMessage()
     {
         string song = _map != null ? _map.songName : "?";
-        ui?.ShowMessage($"♪ {song}   [Space] スタート  [Tab] 曲変更");
+        ui?.ShowMessage($"♪ {song}   [Space] Start  [Tab] Switch song");
     }
 
     /// <summary>実物配置モードの案内文を出す。</summary>
@@ -149,7 +149,7 @@ public class GameManager : MonoBehaviour
         if (placed < total)
         {
             string name = placed < _padNames.Length ? _padNames[placed] : $"Inst{placed}";
-            ui?.ShowMessage($"叩きたい実物をクリック → 「{name}」を割当  ({placed}/{total})");
+            ui?.ShowMessage($"Click the real object to assign {name} ({placed}/{total})");
         }
         else
         {
@@ -173,6 +173,24 @@ public class GameManager : MonoBehaviour
         SetupPad(go, i);
     }
 
+    /// <summary>クリックされたBBOXの位置とサイズに合わせてパッドを1つ置く。</summary>
+    private void PlacePadAtDetection(ObjectDetector.Detection detection)
+    {
+        int i = _pads.Count;
+        GameObject go = Instantiate(padPrefab, padLayer);
+        RectTransform rect = go.GetComponent<RectTransform>();
+
+        rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
+        RectTransformUtility.ScreenPointToLocalPointInRectangle(
+            padLayer, detection.screen, null, out Vector2 local);
+        rect.anchoredPosition = local;
+        rect.sizeDelta = detection.size * 0.75f;
+
+        SetupPad(go, i);
+        Pad pad = _pads[_pads.Count - 1];
+        pad.instrumentName = $"{detection.label}\n♪{pad.instrumentName}";   // 物体名+楽器名を表示
+    }
+
     /// <summary>
     /// ★M2の確定★ いまAIが検出している物体を(大きい順に)パッドとして採用する。
     /// 人(person)は除外し、重なっている枠はまとめる。全部置けたら推論を止めて演奏を軽くする。
@@ -185,7 +203,7 @@ public class GameManager : MonoBehaviour
         if (want <= 0) { ShowStartMessage(); return; }
         if (detector == null || detector.Detections.Count == 0)
         {
-            ui?.ShowMessage("まだ検出できていません。物をカメラに大きく映してもう一度 [Enter]");
+            ui?.ShowMessage("Nothing detected yet. Show objects to the camera and press [Enter] again.");
             return;
         }
 
@@ -200,7 +218,7 @@ public class GameManager : MonoBehaviour
         }
         if (picked.Count == 0)
         {
-            ui?.ShowMessage("使えそうな物体がありません(人以外の物を大きく映してください)");
+            ui?.ShowMessage("No usable objects found (show something other than a person).");
             return;
         }
 
@@ -216,11 +234,11 @@ public class GameManager : MonoBehaviour
         if (_pads.Count >= total)
         {
             detector.StopAndHide();   // 全パッド確定 → 推論停止(演奏中は軽く)
-            ui?.ShowMessage($"確定: {string.Join(" / ", assigned)}   [Space] スタート");
+            ui?.ShowMessage($"Assigned: {string.Join(" / ", assigned)}   [Space] Start");
         }
         else
         {
-            ui?.ShowMessage($"確定: {string.Join(" / ", assigned)}(残り{total - _pads.Count}個は再度[Enter]かクリック)");
+            ui?.ShowMessage($"Assigned: {string.Join(" / ", assigned)} ({total - _pads.Count} left: [Enter] again or click)");
         }
     }
 
@@ -256,13 +274,29 @@ public class GameManager : MonoBehaviour
     void Update()
     {
         // 実物配置モード(手動クリック/AI検出どちらでも): 曲開始前はクリックで実物の位置にパッドを置ける
+        // クリック位置が検出BBOXの中なら、その物体を楽器として登録しパッドをBBOXサイズに合わせる
         bool placement = startMode == StartMode.PlaceOnRealObjects || startMode == StartMode.DetectObjects;
         if (!_playing && placement &&
             _pads.Count < (_padSounds != null ? _padSounds.Length : 0) &&
             Input.GetMouseButtonDown(0))
         {
-            PlacePadAtScreen(Input.mousePosition);
-            PromptNextPlacement();
+            if (detector == null) detector = FindAnyObjectByType<ObjectDetector>();
+            if (detector != null &&
+                detector.TryGetDetectionAtScreenPoint(Input.mousePosition, out ObjectDetector.Detection detection))
+            {
+                PlacePadAtDetection(detection);
+                PromptNextPlacement();
+            }
+            else if (startMode == StartMode.PlaceOnRealObjects && detector != null)
+            {
+                // 検出器がある場合、BBOX外のクリックでは割り当てない
+                ui?.ShowMessage("Click inside a detected object box.");
+            }
+            else
+            {
+                PlacePadAtScreen(Input.mousePosition);
+                PromptNextPlacement();
+            }
         }
 
         // ★M2の確定操作★ AI検出モード: Enterでいま検出中の物体をパッドとして確定
